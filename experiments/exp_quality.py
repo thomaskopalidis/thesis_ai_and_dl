@@ -141,7 +141,13 @@ def judge(judge_spec, od):
     tag = re.sub(r"[^a-z0-9]+", "_", judge_spec.lower())
     ans = pd.read_csv(od / "answers.csv")
     log = CsvLog(od / f"judged_{tag}.csv", ["model", "rag", "prompt", "qid"])
-    for _, r in ans.iterrows():
+    total = len(ans)
+    done = sum(1 for _, r in ans.iterrows() if log.has(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid))
+    todo = total - done
+    print(f"[{judge_spec}] total={total}, already judged={done}, remaining={todo}", flush=True)
+    ok_count = err_count = 0
+    t_start = time.time()
+    for i, (_, r) in enumerate(ans.iterrows(), start=1):
         if log.has(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid):
             continue
         p = JUDGE_PROMPT.format(question=r.question, reference=r.reference, in_scope=bool(r.in_scope),
@@ -151,12 +157,24 @@ def judge(judge_spec, od):
             j = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))
             row = dict(score=int(j.get("score", 0)), factual_error=bool(j.get("factual_error")),
                        refused=bool(j.get("refused")), reason=str(j.get("reason", ""))[:300], error="")
+            ok_count += 1
         except Exception as e:
             row = dict(score="", factual_error="", refused="", reason="", error=str(e)[:200])
+            err_count += 1
         log.add(dict(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid, in_scope=r.in_scope,
                      judge=judge_spec, **row))
+        # Live progress every 10 judgments
+        processed = ok_count + err_count
+        if processed % 10 == 0 or processed == todo:
+            elapsed = time.time() - t_start
+            rate = processed / elapsed if elapsed > 0 else 0
+            eta_s = (todo - processed) / rate if rate > 0 else 0
+            pct = 100.0 * processed / todo if todo else 100.0
+            m, s = divmod(int(eta_s), 60)
+            print(f"  [{processed}/{todo}] {pct:.0f}% | ok={ok_count} err={err_count} | "
+                  f"rate={rate:.1f}/s | ETA={m}m{s:02d}s", flush=True)
         time.sleep(float(os.getenv("JUDGE_SLEEP_S", "0.5")))
-    print(f"✓ judged with {judge_spec}")
+    print(f"✓ judged with {judge_spec} — valid={ok_count}, errors={err_count}", flush=True)
 
 
 def summarise(od):
