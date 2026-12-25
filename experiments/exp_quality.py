@@ -114,10 +114,30 @@ def _judge_groq(prompt, model):
     raise RuntimeError(f"groq judge failed: {r.status_code} {r.text[:200]}")
 
 
+def _judge_openrouter(prompt, model):
+    """OpenRouter is OpenAI-compatible; the model id can be e.g. 'anthropic/claude-sonnet-4-6'."""
+    key = os.environ["OPENROUTER_API_KEY"]
+    body = {"model": model, "temperature": 0,
+            "messages": [{"role": "user", "content": prompt}]}
+    # Some OpenRouter models don't support response_format; we parse JSON tolerantly downstream.
+    for attempt in range(6):
+        r = requests.post("https://openrouter.ai/api/v1/chat/completions",
+                          headers={"Authorization": f"Bearer {key}",
+                                   "HTTP-Referer": "https://github.com/thomaskopalidis/thesis_ai_and_dl",
+                                   "X-Title": "AI Physics Tutor Thesis"},
+                          json=body, timeout=120)
+        if r.status_code in (429, 500, 502, 503):
+            time.sleep(5 * (attempt + 1))
+            continue
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+    raise RuntimeError(f"openrouter judge failed: {r.status_code} {r.text[:200]}")
+
+
 def judge(judge_spec, od):
     import pandas as pd
     provider, model = judge_spec.split(":", 1)
-    fn = {"gemini": _judge_gemini, "groq": _judge_groq}[provider]
+    fn = {"gemini": _judge_gemini, "groq": _judge_groq, "openrouter": _judge_openrouter}[provider]
     tag = re.sub(r"[^a-z0-9]+", "_", judge_spec.lower())
     ans = pd.read_csv(od / "answers.csv")
     log = CsvLog(od / f"judged_{tag}.csv", ["model", "rag", "prompt", "qid"])
