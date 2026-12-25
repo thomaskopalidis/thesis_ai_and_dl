@@ -360,10 +360,14 @@ def stream_llm_response(prompt: str, history: "ConversationHistory | None" = Non
 
     if use_cloud:
         for token in _cloud_chat(messages, max_tokens=80, model=model):
+            if token is None:
+                continue
             full_response += token
             yield token
     else:
         for token in _ollama_chat(messages, stream=True, max_tokens=80, model=model):
+            if token is None:
+                continue
             full_response += token
             yield token
 
