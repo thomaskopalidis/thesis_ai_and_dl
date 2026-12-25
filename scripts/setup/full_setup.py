@@ -5,10 +5,7 @@ Runs everything in sequence keeping the SSH connection alive.
 import paramiko, time, sys, re
 sys.stdout.reconfigure(encoding='utf-8')
 
-HOST = "10.255.11.254"
-USER = "uniwai11"
-PWD = "GbypPRuuyds"
-POD = "physics-tutor-74b5558965-gj6qm"
+from scripts.cluster_env import HOST, USER, PWD, POD  # noqa: F401
 
 client = paramiko.SSHClient()
 client.set_missing_host_key_policy(paramiko.AutoAddPolicy())

@@ -1,12 +1,12 @@
 import paramiko, sys
+from scripts.cluster_env import HOST, USER, PWD, POD  # noqa: F401
 sys.stdout.reconfigure(encoding='utf-8')
 client = paramiko.SSHClient()
 client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-client.connect('10.255.11.254', username='uniwai11', password='GbypPRuuyds', timeout=30)
+client.connect(HOST, username=USER, password=PWD, timeout=30)
 def run(cmd, timeout=300):
     s, o, e = client.exec_command(cmd, timeout=timeout)
     return o.read().decode('utf-8','replace').strip(), e.read().decode('utf-8','replace').strip()
-POD = 'physics-tutor-74b5558965-gj6qm'
 
 out, err = run(
     "kubectl exec " + POD + " -- python3 -c \""
