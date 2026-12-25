@@ -44,7 +44,9 @@ print(f"[TTS] Available: {list(_TTS_ENGINES.keys())} | Default: {_DEFAULT_TTS}")
 
 from core import avatar_engine
 _AVAILABLE = avatar_engine.available_engines()
-_DEFAULT_ENGINE = "wav2lip" if "wav2lip" in _AVAILABLE else (_AVAILABLE[0] if _AVAILABLE else None)
+# D-018: prefer the real-time engines when they are installed
+_PREFERRED = ["musetalk", "wav2lip_fast", "wav2lip", "sadtalker"]
+_DEFAULT_ENGINE = next((e for e in _PREFERRED if e in _AVAILABLE), _AVAILABLE[0] if _AVAILABLE else None)
 print(f"[ENGINE] Available: {_AVAILABLE} | Default: {_DEFAULT_ENGINE}")
 app = FastAPI(title="Real-Time Physics Tutor Voice Backend")
 

@@ -60,3 +60,12 @@ AVATAR_IMAGE_PATH = os.getenv("AVATAR_IMAGE_PATH", str(BASE_DIR / "frontend" / "
 # Wav2Lip (lip-sync) settings
 WAV2LIP_DIR = os.getenv("WAV2LIP_DIR", str(BASE_DIR / "Wav2Lip"))
 WAV2LIP_CHECKPOINT = os.getenv("WAV2LIP_CHECKPOINT", str(BASE_DIR / "Wav2Lip" / "checkpoints" / "wav2lip_gan.pth"))
+
+# ── Final experiments (D-018) ──────────────────────────────────────────────
+# Idle video used as the base of the fast lip-sync engines (wav2lip_fast, musetalk).
+# In Colab it lives in Drive: <THESIS_ROOT>/avatar/teacher_idle_25fps.mp4
+IDLE_VIDEO_PATH = os.getenv("IDLE_VIDEO_PATH", str(BASE_DIR / "avatar" / "teacher_idle_25fps.mp4"))
+# MuseTalk runs in its own Python environment (persistent worker process).
+MUSETALK_DIR = os.getenv("MUSETALK_DIR", str(BASE_DIR / "MuseTalk"))
+MUSETALK_PYTHON = os.getenv("MUSETALK_PYTHON", "/content/envs/musetalk/bin/python")
+MUSETALK_CACHE_DIR = os.getenv("MUSETALK_CACHE_DIR", "/content/musetalk_cache")

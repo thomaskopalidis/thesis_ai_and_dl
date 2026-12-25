@@ -12,6 +12,23 @@
 
 ---
 
+## D-018 — Τελικά πειράματα: σχεδιασμός (2026-12-25)
+
+- **Απόφαση**: Ένα notebook (`colab/thesis_final_experiments.ipynb`) και ένας φάκελος `experiments/` κλείνουν όλα τα πειράματα που λείπουν. Όλα τρέχουν σε Colab T4 και γράφουν CSV με συνέχιση (resume) στο `MyDrive/thesis_ai_and_dl/results/final/`.
+  1. **STT (S)**: faster-whisper tiny/base/small/medium/large-v3, 33 ερωτήσεις × 3 neural φωνές (US/GB/IN) + προαιρετικά ηχογραφήσεις του φοιτητή. WER μετά από κανονικοποίηση (πεζά, χωρίς στίξη, μικροί ακέραιοι ολογράφως), χρόνος ανά ερώτηση, RTF. Ίδιες ρυθμίσεις decoding με το `core/stt.py`. Αντικαθιστά τη μέτρηση της 18/10 (metadata_errors).
+  2. **TTS (T)**: Edge-TTS (Sonia, −5%) vs Chatterbox vs Chatterbox-Turbo. Το Chatterbox κλωνοποιεί την ίδια φωνή από 12-s δείγμα Sonia, ώστε να συγκρίνεται μηχανή και όχι φωνή. Σύνθεση ανά πρόταση (ίδιος κανόνας με το app), μοντέλο φορτωμένο μία φορά. Μετρικές: χρόνος, RTF, DNSMOS P.835/P.808 (speechmos), καταληπτότητα = WER του Whisper large-v3. Το Chatterbox τρέχει σε δικό του venv (pin torch 2.6).
+  3. **Ποιότητα απαντήσεων (Q)**: 7 μοντέλα × RAG on/off × 33 ερωτήσεις μέσα από τον ίδιο κώδικα με το app. Κριτής LLM (Gemini) με βαθμό 1–5 έναντι της reference answer, factual_error, refused, θερμοκρασία 0, JSON. Δεύτερος κριτής (Groq Llama-3.3-70B) για συμφωνία (exact, ±1, weighted κ) και για να περιοριστεί το self-preference bias του Gemini. Παραλλαγή «scoped» prompt (μία πρόταση που ζητά άρνηση εκτός Φυσικής) για το ποσοστό άρνησης.
+  4. **Avatar (A)**: τέσσερις συνθήκες στο ίδιο idle video (896×1200, 25 fps) και 5 απαντήσεις αναφοράς (8–20 s): `none` (idle + ήχος, χωρίς lip-sync, control), `wav2lip` (subprocess baseline, resize 1), `wav2lip_fast` (ίδιο checkpoint, μοντέλο φορτωμένο μία φορά, face detection μία φορά, frames κατευθείαν σε ffmpeg), `musetalk` (MuseTalk 1.5, μόνιμος worker σε δικό του venv). 1 warm-up + 3 runs. Χρόνος, RTF, χρόνος πρώτου frame, VRAM, load/prepare. LSE-D/LSE-C με SyncNet (syncnet_v2), ίδιο crop με το evaluation του Wav2Lip.
+  5. **End-to-end (E)** — κύρια μετρική η **καθυστέρηση απόκρισης** (response latency), όπως συμφωνήθηκε με τον επιβλέποντα στις 4/12/2026: χρόνος από το τέλος της ερώτησης μέχρι να αρχίσει να μιλάει η δασκάλα (όχι ο συνολικός χρόνος, που εξαρτάται από το μήκος της απάντησης): από το τέλος της προφορικής ερώτησης: STT → RAG → LLM stream → TTS/πρόταση → avatar/πρόταση, ίδια σειρά με το `app.py`. Χρόνος μέχρι τον πρώτο ήχο και το πρώτο βίντεο, συνολικός χρόνος, και «stall» (αναμονή μέσα στην απάντηση όταν η επόμενη πρόταση δεν είναι έτοιμη).
+- **Εναλλακτικές**:
+  - MOS με ακροατές: ακυρώθηκε λόγω χρόνου, αντικαθίσταται από DNSMOS + LSE.
+  - MuseTalk στο ίδιο Python environment με το app: όχι, γιατί θέλει torch 2.0.1 + mmcv 2.0.1, που δεν υπάρχουν για Python 3.13.
+  - LatentSync: μένει μόνο στη βιβλιογραφία (πολλά βήματα diffusion, όχι real time).
+- **Γιατί**: κάθε RQ απαντιέται με μετρήσεις στο ίδιο hardware (T4) και με τον ίδιο κώδικα που τρέχει το app. Τα control (`none` στο avatar, RAG off, δεύτερος κριτής) δείχνουν ότι οι μετρικές ξεχωρίζουν αυτό που πρέπει.
+- **Πηγές**: Prajwal et al. 2020 (LSE-D/LSE-C), Chung & Zisserman 2016 (SyncNet), Reddy et al. 2021/2022 (DNSMOS), Zheng et al. 2023 (LLM-as-a-judge), Zhang et al. 2024 (MuseTalk).
+
+---
+
 ## D-017 — TTS voice/rate, pause μεταξύ προτάσεων, κανόνας διάσπασης, UI thumbnail (2026-10-18)
 
 - **Απόφαση**: Συνδυασμένες αλλαγές για πιο φυσική παρουσίαση της δασκάλας στο live app:

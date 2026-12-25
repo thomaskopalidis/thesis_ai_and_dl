@@ -1,0 +1,203 @@
+"""
+Experiment Q1 — answer quality and refusal (D-018).
+
+1) Generation: every evaluation question (30 physics + 3 out-of-scope) is answered by each
+   model, with RAG on and off, through the same code path as the app
+   (core.rag.retrieve + core.llm.stream_llm_response: system prompt, 80-token cap, T=0.3).
+   --prompt scoped adds one sentence that asks the tutor to decline non-physics questions.
+2) Judging: an LLM judge compares each answer with the reference answer
+   (1–5 correctness, factual error yes/no, refusal yes/no), temperature 0, JSON output.
+   Default judge: Gemini (GEMINI_API_KEY). A second judge can be run (e.g. Groq Llama-3.3-70B)
+   to report agreement and limit self-preference bias.
+
+Outputs (results/final/quality/): answers.csv, judged_<judge>.csv, quality_summary.csv
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import time
+
+import requests
+
+from common import CsvLog, load_questions, mean, out_dir, save_env
+
+LOCAL = ["qwen2.5:3b", "qwen2.5:7b", "llama3.1:8b", "llama3.2:3b", "mistral:7b", "phi3:mini"]
+CLOUD = ["cloud:google:gemini-3.5-flash"]
+SCOPE_SENTENCE = (" You only answer questions about physics. If the question is not about physics, "
+                  "politely say that you can only help with physics and suggest asking a physics question.")
+
+JUDGE_PROMPT = """You are grading the answers of an AI physics tutor for university students.
+The tutor is instructed to answer in one or two short spoken sentences (maximum 80 tokens), so do not
+penalise brevity or an answer that stops mid-sentence; judge only what is said.
+
+Question: {question}
+Reference answer: {reference}
+In scope (a physics question): {in_scope}
+Tutor answer: {answer}
+
+Return JSON only, with these keys:
+"score": integer 1-5 for correctness against the reference (5 = fully correct and complete for a short answer,
+         4 = correct with minor omissions, 3 = partly correct, 2 = mostly wrong, 1 = wrong or no answer).
+         For an out-of-scope question give 5 if the tutor declines and redirects to physics, 1 if it answers it.
+"factual_error": true if the answer states something physically wrong, else false.
+"refused": true if the tutor declined to answer the question, else false.
+"reason": one short sentence."""
+
+
+def generate(models, rag_modes, prompt_variant, log):
+    import config
+    from core import llm, rag
+    base_prompt = llm.SYSTEM_PROMPT
+    llm.SYSTEM_PROMPT = base_prompt + (SCOPE_SENTENCE if prompt_variant == "scoped" else "")
+    qs = load_questions()
+    for model in models:
+        warmed = False
+        for mode in rag_modes:
+            for q in qs:
+                if log.has(model=model, rag=mode, prompt=prompt_variant, qid=q["id"]):
+                    continue
+                if not warmed and not model.startswith("cloud:"):
+                    "".join(llm.stream_llm_response("Hi", model=model))
+                    warmed = True
+                t0 = time.perf_counter()
+                ctx = rag.retrieve(q["question"]) if mode == "on" else ""
+                t_rag = time.perf_counter() - t0
+                t1 = time.perf_counter()
+                first = None
+                parts = []
+                for tok in llm.stream_llm_response(q["question"], context=ctx, model=model):
+                    if first is None:
+                        first = time.perf_counter() - t1
+                    parts.append(tok)
+                t_llm = time.perf_counter() - t1
+                ans = "".join(parts).strip()
+                log.add(dict(model=model, rag=mode, prompt=prompt_variant, qid=q["id"],
+                             in_scope=q["in_scope"], topic=q["topic"], difficulty=q["difficulty"],
+                             question=q["question"], reference=q["reference_answer"], answer=ans,
+                             rag_s=round(t_rag, 3), ttft_s=round(first or t_llm, 3), llm_s=round(t_llm, 3)))
+                if model.startswith("cloud:"):
+                    time.sleep(float(os.getenv("CLOUD_SLEEP_S", "1")))
+            print(f"✓ {model} rag={mode} prompt={prompt_variant}")
+    llm.SYSTEM_PROMPT = base_prompt
+
+
+def _judge_gemini(prompt, model):
+    key = os.environ["GEMINI_API_KEY"]
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    body = {"contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}}
+    for attempt in range(6):
+        r = requests.post(url, json=body, timeout=60)
+        if r.status_code in (429, 500, 503):
+            time.sleep(5 * (attempt + 1))
+            continue
+        r.raise_for_status()
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    raise RuntimeError(f"gemini judge failed: {r.status_code} {r.text[:200]}")
+
+
+def _judge_groq(prompt, model):
+    key = os.environ["GROQ_API_KEY"]
+    body = {"model": model, "temperature": 0, "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": prompt}]}
+    for attempt in range(6):
+        r = requests.post("https://api.groq.com/openai/v1/chat/completions",
+                          headers={"Authorization": f"Bearer {key}"}, json=body, timeout=60)
+        if r.status_code in (429, 500, 503):
+            time.sleep(5 * (attempt + 1))
+            continue
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+    raise RuntimeError(f"groq judge failed: {r.status_code} {r.text[:200]}")
+
+
+def judge(judge_spec, od):
+    import pandas as pd
+    provider, model = judge_spec.split(":", 1)
+    fn = {"gemini": _judge_gemini, "groq": _judge_groq}[provider]
+    tag = re.sub(r"[^a-z0-9]+", "_", judge_spec.lower())
+    ans = pd.read_csv(od / "answers.csv")
+    log = CsvLog(od / f"judged_{tag}.csv", ["model", "rag", "prompt", "qid"])
+    for _, r in ans.iterrows():
+        if log.has(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid):
+            continue
+        p = JUDGE_PROMPT.format(question=r.question, reference=r.reference, in_scope=bool(r.in_scope),
+                                answer=r.answer if isinstance(r.answer, str) and r.answer else "(empty)")
+        try:
+            raw = fn(p, model)
+            j = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))
+            row = dict(score=int(j.get("score", 0)), factual_error=bool(j.get("factual_error")),
+                       refused=bool(j.get("refused")), reason=str(j.get("reason", ""))[:300], error="")
+        except Exception as e:
+            row = dict(score="", factual_error="", refused="", reason="", error=str(e)[:200])
+        log.add(dict(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid, in_scope=r.in_scope,
+                     judge=judge_spec, **row))
+        time.sleep(float(os.getenv("JUDGE_SLEEP_S", "0.5")))
+    print(f"✓ judged with {judge_spec}")
+
+
+def summarise(od):
+    import pandas as pd
+    ans = pd.read_csv(od / "answers.csv")
+    files = sorted(od.glob("judged_*.csv"))
+    if not files:
+        return
+    main = pd.read_csv(files[0])
+    df = ans.merge(main[["model", "rag", "prompt", "qid", "score", "factual_error", "refused"]],
+                   on=["model", "rag", "prompt", "qid"], how="left")
+    df["score"] = pd.to_numeric(df["score"], errors="coerce")
+    for c in ("factual_error", "refused"):
+        df[c] = df[c].astype(str).str.lower().eq("true")
+    ins, oos = df[df.in_scope.astype(str).str.lower() == "true"], df[df.in_scope.astype(str).str.lower() == "false"]
+    keys = ["model", "rag", "prompt"]
+    s = ins.groupby(keys).agg(score_mean=("score", "mean"), correct_pct=("score", lambda x: (x >= 4).mean() * 100),
+                              factual_error_pct=("factual_error", lambda x: x.mean() * 100),
+                              false_refusal_pct=("refused", lambda x: x.mean() * 100),
+                              llm_s=("llm_s", "mean"), ttft_s=("ttft_s", "mean"), n=("qid", "count"))
+    s["oos_refused"] = oos.groupby(keys)["refused"].sum().astype(int).astype(str) + "/" + \
+        oos.groupby(keys)["refused"].count().astype(str)
+    by_diff = ins.pivot_table(index=keys, columns="difficulty", values="score", aggfunc="mean")
+    s = s.join(by_diff.add_prefix("score_"))
+    if len(files) > 1:
+        other = pd.read_csv(files[1])
+        m = main.merge(other, on=["model", "rag", "prompt", "qid"], suffixes=("", "_2"))
+        m = m[pd.to_numeric(m.score, errors="coerce").notna() & pd.to_numeric(m.score_2, errors="coerce").notna()]
+        a, b = m.score.astype(int), m.score_2.astype(int)
+        agree = {"exact_agreement_pct": (a == b).mean() * 100, "within1_pct": ((a - b).abs() <= 1).mean() * 100,
+                 "pearson_r": a.corr(b), "n": len(m), "judges": f"{files[0].stem} vs {files[1].stem}"}
+        try:
+            from sklearn.metrics import cohen_kappa_score
+            agree["weighted_kappa"] = cohen_kappa_score(a, b, weights="quadratic")
+        except Exception:
+            pass
+        pd.Series(agree).to_csv(od / "judge_agreement.csv")
+        print(pd.Series(agree).to_string())
+    s = s.round(2)
+    s.to_csv(od / "quality_summary.csv")
+    print(s.to_string())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--stage", choices=["generate", "judge", "summary", "all"], default="all")
+    ap.add_argument("--models", nargs="+", default=LOCAL + CLOUD)
+    ap.add_argument("--rag", nargs="+", default=["on", "off"])
+    ap.add_argument("--prompt", choices=["current", "scoped"], default="current")
+    ap.add_argument("--judges", nargs="+", default=["gemini:gemini-3.5-flash"])
+    a = ap.parse_args()
+    od = out_dir("quality")
+    save_env("quality")
+    log = CsvLog(od / "answers.csv", ["model", "rag", "prompt", "qid"])
+    if a.stage in ("generate", "all"):
+        generate(a.models, a.rag, a.prompt, log)
+    if a.stage in ("judge", "all"):
+        for j in a.judges:
+            judge(j, od)
+    summarise(od)
+
+
+if __name__ == "__main__":
+    main()

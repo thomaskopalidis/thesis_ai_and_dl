@@ -83,6 +83,10 @@ Wav2Lip/
 SadTalker/
 MuseTalk/
 
+# ===== D-018 final experiments =====
+evaluation/results/final/
+*.patch
+
 _test_*.mp4
 
 

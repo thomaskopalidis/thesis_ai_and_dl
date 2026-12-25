@@ -9,6 +9,16 @@ MSc AI & Deep Learning, University of West Attica.
 
 ---
 
+## [2026-12-04] Συνάντηση με τον επιβλέποντα
+
+- Το draft κρίθηκε καλό· το μέγεθος του κειμένου είναι εντάξει.
+- Το latency ορίζεται ρητά ως χρόνος μέχρι την έναρξη της απάντησης, όχι ως συνολικός χρόνος.
+- Το Gemini Live Avatar πιθανώς μόνο για Enterprise: μένει στη βιβλιογραφία / Future Work.
+- Πρότεινε να μελετηθεί το Nuance Labs (full-duplex real-time avatar) για Related Work / Future Work.
+- Διαδικασία: ολοκλήρωση → αποστολή στην τριμελή για σχόλια → παρουσίαση (Ιαν.–Φεβ.) → τελική έκδοση → κατάθεση. Ερώτηση στη γραμματεία για προθεσμίες.
+
+---
+
 ## [2026-10-18] Avatar σύγκριση — ΒΗΜΑ 0: κοινό interface, Wav2Lip adapter
 
 - **Στόχος**: Κοινή διεπαφή για όλα τα avatar engines (Wav2Lip σήμερα, SadTalker/MuseTalk επόμενα βήματα), με μετρήσιμα πεδία για το benchmark του ΒΗΜΑΤΟΣ 4. Zero regression στο live app.
