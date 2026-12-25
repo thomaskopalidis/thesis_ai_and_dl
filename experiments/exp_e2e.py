@@ -58,7 +58,6 @@ def run_one(q, wav, model, engine, whisper, base, sent_log, cfg):
         eng.reset_cursor()
     ttft = None
     events = []          # (ready_time, duration) per sentence, relative to t0
-    cur = ""
     n = 0
 
     def speak(sentence, idx):
@@ -86,22 +85,19 @@ def run_one(q, wav, model, engine, whisper, base, sent_log, cfg):
 
     first_audio = first_video = None
     first_frame_box = {"t": None}
+    from core.sentences import SentenceSplitter          # same splitter as app.py (D-019)
+    splitter = SentenceSplitter()
     for tok in llm.stream_llm_response(text, context=ctx, model=model):
         if ttft is None:
             ttft = time.perf_counter() - t0
-        cur += tok
-        hard = tok in (".", "!", "?", "\n")
-        soft = tok in (",", ";", ":") and len(cur) > 100
-        if hard or soft or len(cur) > 200:
-            if cur.strip():
-                n += 1
-                ta, tv = speak(cur.strip(), n)
-                first_audio = first_audio or ta
-                first_video = first_video or tv
-            cur = ""
-    if cur.strip():
+        for sentence in splitter.feed(tok):
+            n += 1
+            ta, tv = speak(sentence, n)
+            first_audio = first_audio or ta
+            first_video = first_video or tv
+    for sentence in splitter.flush():
         n += 1
-        ta, tv = speak(cur.strip(), n)
+        ta, tv = speak(sentence, n)
         first_audio = first_audio or ta
         first_video = first_video or tv
     total = time.perf_counter() - t0

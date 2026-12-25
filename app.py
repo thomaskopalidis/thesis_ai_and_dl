@@ -25,6 +25,7 @@ from core.llm import stream_llm_response, ConversationHistory, list_ollama_model
 from core.tts import text_to_speech_stream
 from core.stt import transcribe_audio
 from core.rag import retrieve
+from core.sentences import SentenceSplitter
 
 def _load_tts_engines():
     engines = {"edge": text_to_speech_stream}
@@ -176,7 +177,7 @@ _ASSETS_DIR = os.path.join(os.path.dirname(__file__), "frontend", "assets")
 
 async def process_and_stream_response(message: str, websocket: WebSocket, lipsync_engine: str = "wav2lip", history: "ConversationHistory | None" = None, rag_context: str = "", tts_engine: str = "edge", llm_model: str = "", avatar_mode: bool = False):
     """Core pipeline: sends text to the LLM and streams lip-synced avatar output."""
-    current_sentence = ""
+    splitter = SentenceSplitter()
 
     pipeline_start = time.time()
     first_token_time = None
@@ -265,26 +266,19 @@ async def process_and_stream_response(message: str, websocket: WebSocket, lipsyn
             first_token_time = time.time()
             print(f"[TIMING] Time to first LLM token: {first_token_time - pipeline_start:.2f}s")
 
-        current_sentence += token
-
-        # Sentence boundary rules (D-017): primary at . ! ? \n; soft break at , ; :
-        # when the chunk exceeds 100 chars; forced cut only above 200 chars.
-        _hard = token in (".", "!", "?", "\n")
-        _soft = token in (",", ";", ":") and len(current_sentence) > 100
-        _forced = len(current_sentence) > 200
-        if _hard or _soft or _forced:
-            sentence_to_speak = current_sentence.strip()
-            if sentence_to_speak:
-                sentence_count += 1
-                await _process_sentence(sentence_to_speak, sentence_count)
-            current_sentence = ""
+        # Sentence boundaries (D-019): same policy as D-017 (. ! ? / , ; : above 100 chars /
+        # forced at 200), but detected inside the text, so it also works when a cloud API
+        # streams several words per chunk.
+        for sentence_to_speak in splitter.feed(token):
+            sentence_count += 1
+            await _process_sentence(sentence_to_speak, sentence_count)
 
     llm_total = time.time() - pipeline_start
 
     # 2. Handle trailing text without terminal punctuation
-    if current_sentence.strip():
+    for rest in splitter.flush():
         sentence_count += 1
-        await _process_sentence(current_sentence.strip(), sentence_count, " (trailing)")
+        await _process_sentence(rest, sentence_count, " (trailing)")
 
     # 2b. Concatenate all sentence videos into one last_response.mp4
     #     (measured separately — NOT counted in lipsync_total).

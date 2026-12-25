@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import requests
+import time
 import json
 import os
 import config
@@ -203,6 +204,21 @@ def _resolve_cloud(model: str | None) -> tuple[str, str, str]:
     return provider, model_name, api_key
 
 
+def openrouter_options(model_name: str, max_tokens: int) -> dict:
+    """Reasoning settings per model family on OpenRouter (D-020).
+
+    - Grok 4.x and Gemini 2.5 Flash-Lite: reasoning can be switched off (effort "none").
+    - Other Gemini models: reasoning may be mandatory, so it is set to the minimum, hidden,
+      and the token budget is raised; the system prompt keeps the answer to 1-2 sentences.
+    - Everything else: provider defaults.
+    """
+    if model_name.startswith(("x-ai/grok-4", "google/gemini-2.5-flash-lite")):
+        return {"reasoning": {"effort": "none"}}
+    if "gemini" in model_name:
+        return {"reasoning": {"effort": "minimal", "exclude": True}, "max_tokens": max(max_tokens, 1024)}
+    return {}
+
+
 def _cloud_chat(messages: list, max_tokens: int = 80, model: str | None = None):
     """Yields text tokens from a cloud LLM. Routes by provider parsed from `model`."""
     provider, model_name, api_key = _resolve_cloud(model)
@@ -304,18 +320,28 @@ def _cloud_chat(messages: list, max_tokens: int = 80, model: str | None = None):
                 yield f"Cloud error ({provider}): {resp.status_code} {resp.text[:200]}"
 
         elif provider == "openrouter":
-            # OpenRouter is OpenAI-compatible gateway; supports :free model suffixes
-            resp = requests.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "content-type": "application/json",
-                    "HTTP-Referer": "https://github.com/thomaskopalidis/thesis_ai_and_dl",
-                    "X-Title": "AI Physics Tutor Thesis",
-                },
-                json={"model": model_name, "messages": messages, "max_tokens": max_tokens, "stream": False},
-                timeout=120,  # free models can be slow
-            )
+            # OpenRouter is OpenAI-compatible gateway; supports :free model suffixes.
+            # D-020: same temperature as the local models (0.3) and reasoning off or minimal,
+            # so that hidden reasoning tokens do not use up the short answer budget (see
+            # openrouter_options). 429 answers are retried with back-off.
+            body = {"model": model_name, "messages": messages, "max_tokens": max_tokens,
+                    "temperature": 0.3, "stream": False}
+            body.update(openrouter_options(model_name, max_tokens))
+            for attempt in range(6):
+                resp = requests.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "content-type": "application/json",
+                        "HTTP-Referer": "https://github.com/thomaskopalidis/thesis_ai_and_dl",
+                        "X-Title": "AI Physics Tutor Thesis",
+                    },
+                    json=body,
+                    timeout=120,  # free models can be slow
+                )
+                if resp.status_code not in (429, 502, 503):
+                    break
+                time.sleep(float(resp.headers.get("retry-after", 0) or 0) or 10 * (attempt + 1))
             if resp.ok:
                 try:
                     yield resp.json()["choices"][0]["message"]["content"]

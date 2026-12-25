@@ -74,12 +74,18 @@ def generate(models, rag_modes, prompt_variant, log):
                     parts.append(tok)
                 t_llm = time.perf_counter() - t1
                 ans = "".join(parts).strip()
+                if ans.startswith("Cloud error"):
+                    # D-020: API failures (429 rate limit, 404 retired model) are not answers:
+                    # nothing is logged, so the next run retries this question.
+                    print(f"  ! {model} {q['id']}: {ans[:120]}")
+                    time.sleep(float(os.getenv("CLOUD_SLEEP_S", "3.5")))
+                    continue
                 log.add(dict(model=model, rag=mode, prompt=prompt_variant, qid=q["id"],
                              in_scope=q["in_scope"], topic=q["topic"], difficulty=q["difficulty"],
                              question=q["question"], reference=q["reference_answer"], answer=ans,
                              rag_s=round(t_rag, 3), ttft_s=round(first or t_llm, 3), llm_s=round(t_llm, 3)))
                 if model.startswith("cloud:"):
-                    time.sleep(float(os.getenv("CLOUD_SLEEP_S", "1")))
+                    time.sleep(float(os.getenv("CLOUD_SLEEP_S", "3.5")))
             print(f"✓ {model} rag={mode} prompt={prompt_variant}")
     llm.SYSTEM_PROMPT = base_prompt
 
@@ -148,7 +154,7 @@ def judge(judge_spec, od):
     ok_count = err_count = 0
     t_start = time.time()
     for i, (_, r) in enumerate(ans.iterrows(), start=1):
-        if log.has(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid):
+        if log.has(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid) or is_invalid(r.answer):
             continue
         p = JUDGE_PROMPT.format(question=r.question, reference=r.reference, in_scope=bool(r.in_scope),
                                 answer=r.answer if isinstance(r.answer, str) and r.answer else "(empty)")
@@ -159,8 +165,10 @@ def judge(judge_spec, od):
                        refused=bool(j.get("refused")), reason=str(j.get("reason", ""))[:300], error="")
             ok_count += 1
         except Exception as e:
-            row = dict(score="", factual_error="", refused="", reason="", error=str(e)[:200])
+            # D-020: a failed judgment is not stored, so the next run retries it
+            print(f"  ! judge error {r.model} {r.qid}: {str(e)[:120]}", flush=True)
             err_count += 1
+            continue
         log.add(dict(model=r.model, rag=r.rag, prompt=r.prompt, qid=r.qid, in_scope=r.in_scope,
                      judge=judge_spec, **row))
         # Live progress every 10 judgments
@@ -177,9 +185,33 @@ def judge(judge_spec, od):
     print(f"✓ judged with {judge_spec} — valid={ok_count}, errors={err_count}", flush=True)
 
 
+def is_invalid(ans: "str | float") -> bool:
+    """API errors and empty answers are excluded from every score (D-020)."""
+    return not isinstance(ans, str) or not ans.strip() or ans.startswith("Cloud error")
+
+
+def clean(od, drop_models=()):
+    """Remove invalid answers (and their judgments) so that a re-run regenerates them."""
+    import pandas as pd
+    ans = pd.read_csv(od / "answers.csv")
+    bad = ans.answer.apply(is_invalid) | ans.model.isin(drop_models)
+    keys = ans.loc[bad, ["model", "rag", "prompt", "qid"]]
+    ans[~bad].to_csv(od / "answers.csv", index=False)
+    for f in od.glob("judged_*.csv"):
+        j = pd.read_csv(f)
+        m = j.merge(keys.assign(_bad=1), on=["model", "rag", "prompt", "qid"], how="left")
+        j[m._bad.isna().values].to_csv(f, index=False)
+    print(f"removed {int(bad.sum())} invalid answers:")
+    print(ans[bad].groupby("model").size().to_string())
+
+
 def summarise(od):
     import pandas as pd
     ans = pd.read_csv(od / "answers.csv")
+    n_bad = int(ans.answer.apply(is_invalid).sum())
+    if n_bad:
+        print(f"[summary] {n_bad} invalid answers (API errors / empty) excluded — run --stage clean and regenerate")
+    ans = ans[~ans.answer.apply(is_invalid)]
     files = sorted(od.glob("judged_*.csv"))
     if not files:
         return
@@ -220,7 +252,8 @@ def summarise(od):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", choices=["generate", "judge", "summary", "all"], default="all")
+    ap.add_argument("--stage", choices=["generate", "judge", "summary", "clean", "all"], default="all")
+    ap.add_argument("--drop_models", nargs="*", default=[], help="with --stage clean: remove these models completely")
     ap.add_argument("--models", nargs="+", default=LOCAL + CLOUD)
     ap.add_argument("--rag", nargs="+", default=["on", "off"])
     ap.add_argument("--prompt", choices=["current", "scoped"], default="current")
@@ -229,6 +262,9 @@ def main():
     od = out_dir("quality")
     save_env("quality")
     log = CsvLog(od / "answers.csv", ["model", "rag", "prompt", "qid"])
+    if a.stage == "clean":
+        clean(od, a.drop_models)
+        return
     if a.stage in ("generate", "all"):
         generate(a.models, a.rag, a.prompt, log)
     if a.stage in ("judge", "all"):
