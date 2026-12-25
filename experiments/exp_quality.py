@@ -56,6 +56,17 @@ def generate(models, rag_modes, prompt_variant, log):
     for model in models:
         warmed = False
         for mode in rag_modes:
+            # Live progress: how many answers are still missing for this (model, mode, prompt)
+            todo_list = [q for q in qs
+                         if not log.has(model=model, rag=mode, prompt=prompt_variant, qid=q["id"])]
+            todo = len(todo_list)
+            tag = f"{model.split(':')[-1] if ':' in model else model} rag={mode}"
+            if todo == 0:
+                print(f"[{tag}] already complete (skip)", flush=True)
+                continue
+            print(f"[{tag}] total={len(qs)}, remaining={todo}", flush=True)
+            ok_count = err_count = 0
+            t_start = time.time()
             for q in qs:
                 if log.has(model=model, rag=mode, prompt=prompt_variant, qid=q["id"]):
                     continue
@@ -77,16 +88,28 @@ def generate(models, rag_modes, prompt_variant, log):
                 if ans.startswith("Cloud error"):
                     # D-020: API failures (429 rate limit, 404 retired model) are not answers:
                     # nothing is logged, so the next run retries this question.
-                    print(f"  ! {model} {q['id']}: {ans[:120]}")
+                    print(f"  ! {tag} {q['id']}: {ans[:120]}", flush=True)
+                    err_count += 1
                     time.sleep(float(os.getenv("CLOUD_SLEEP_S", "3.5")))
                     continue
                 log.add(dict(model=model, rag=mode, prompt=prompt_variant, qid=q["id"],
                              in_scope=q["in_scope"], topic=q["topic"], difficulty=q["difficulty"],
                              question=q["question"], reference=q["reference_answer"], answer=ans,
                              rag_s=round(t_rag, 3), ttft_s=round(first or t_llm, 3), llm_s=round(t_llm, 3)))
+                ok_count += 1
+                # Live progress every 5 completed/failed attempts
+                processed = ok_count + err_count
+                if processed % 5 == 0 or processed == todo:
+                    elapsed = time.time() - t_start
+                    rate = processed / elapsed if elapsed > 0 else 0
+                    eta_s = (todo - processed) / rate if rate > 0 else 0
+                    pct = 100.0 * processed / todo if todo else 100.0
+                    m, s = divmod(int(eta_s), 60)
+                    print(f"  [{tag}] {processed}/{todo} ({pct:.0f}%) | ok={ok_count} err={err_count} | "
+                          f"rate={rate:.2f}/s | ETA={m}m{s:02d}s", flush=True)
                 if model.startswith("cloud:"):
                     time.sleep(float(os.getenv("CLOUD_SLEEP_S", "3.5")))
-            print(f"✓ {model} rag={mode} prompt={prompt_variant}")
+            print(f"✓ {model} rag={mode} prompt={prompt_variant} — ok={ok_count} err={err_count}", flush=True)
     llm.SYSTEM_PROMPT = base_prompt
 
 
