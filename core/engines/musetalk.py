@@ -60,6 +60,10 @@ class MuseTalkEngine:
         env = os.environ.copy()
         env["PYTHONPATH"] = config.MUSETALK_DIR
         env["PYTHONUNBUFFERED"] = "1"
+        # The parent (Colab/Jupyter) sets MPLBACKEND=module://matplotlib_inline...,
+        # which matplotlib rejects in a standalone subprocess. Force a headless backend.
+        env.pop("MPLBACKEND", None)
+        env["MPLBACKEND"] = "Agg"
         log = open(self.log_path, "ab")
         self._proc = subprocess.Popen(
             [config.MUSETALK_PYTHON, "-u", WORKER], cwd=config.MUSETALK_DIR, env=env,
