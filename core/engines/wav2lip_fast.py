@@ -52,7 +52,7 @@ def _to_wav16k(path: str) -> tuple[str, bool]:
 class Wav2LipFastEngine:
     name = "wav2lip_fast"
 
-    def __init__(self, batch_size: int = 128, pads=(0, 10, 0, 0), resize_factor: int = 1, smooth_T: int = 5):
+    def __init__(self, batch_size: int = 32, pads=(0, 10, 0, 0), resize_factor: int = 1, smooth_T: int = 5):
         self.batch_size = batch_size
         self.pads = pads
         self.resize_factor = resize_factor
@@ -147,7 +147,8 @@ class Wav2LipFastEngine:
             dev = "cuda" if torch.cuda.is_available() else "cpu"
             det = face_detection.FaceAlignment(face_detection.LandmarksType._2D, flip_input=False, device=dev)
             preds = []
-            bs = 16
+            # Smaller batch when the source video is large (OOM on L4 for 1200x1200).
+            bs = 1 if frames[0].shape[0] * frames[0].shape[1] > 500_000 else 16
             for i in range(0, len(frames), bs):
                 preds.extend(det.get_detections_for_batch(np.array(frames[i:i + bs])))
             del det
