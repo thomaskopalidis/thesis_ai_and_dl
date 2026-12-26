@@ -206,11 +206,14 @@ def fig03_judge_agreement(judged_files):
         return
     j1 = pd.read_csv(judged_files[0])
     j2 = pd.read_csv(judged_files[1])
+    # keep only the keys + score to avoid dropna() killing valid rows because of
+    # NaN in other columns (e.g. 'in_scope', 'topic' for scoped-prompt rows).
+    j1 = j1[["model", "rag", "prompt", "qid", "score"]]
+    j2 = j2[["model", "rag", "prompt", "qid", "score"]]
     m = j1.merge(j2, on=["model", "rag", "prompt", "qid"], suffixes=("_1", "_2"))
-    m = m.dropna(subset=["score_1", "score_2"])
     m["score_1"] = pd.to_numeric(m["score_1"], errors="coerce")
     m["score_2"] = pd.to_numeric(m["score_2"], errors="coerce")
-    m = m.dropna()
+    m = m.dropna(subset=["score_1", "score_2"])
     if len(m) == 0:
         print("  ⚠ skip F03: no joint scores")
         return
