@@ -62,15 +62,47 @@ app.add_middleware(
 
 @app.get("/api/models")
 async def get_models():
-    """Return list of available Ollama models plus cloud options."""
+    """Return list of available Ollama models plus cloud options.
+
+    D-021: expose popular cloud models when their API key is in the environment,
+    so the UI can let the user pick any provider.
+    """
     models = list_ollama_models()
     import os
+
+    # Direct Google Gemini
+    if os.getenv("GEMINI_API_KEY"):
+        models.append("cloud:google:gemini-3.5-flash")
+
+    # Groq (free tier, fast)
+    if os.getenv("GROQ_API_KEY"):
+        models.extend([
+            "cloud:groq:llama-3.3-70b-versatile",
+            "cloud:groq:openai/gpt-oss-120b",
+        ])
+
+    # OpenRouter unified gateway — many providers via one key
+    if os.getenv("OPENROUTER_API_KEY"):
+        models.extend([
+            "cloud:openrouter:anthropic/claude-sonnet-4-6",
+            "cloud:openrouter:anthropic/claude-haiku-4-5",
+            "cloud:openrouter:openai/gpt-4o",
+            "cloud:openrouter:openai/gpt-4o-mini",
+            "cloud:openrouter:google/gemini-3.5-flash-lite",
+            "cloud:openrouter:x-ai/grok-4.3",
+            "cloud:openrouter:deepseek/deepseek-chat-v3",
+            "cloud:openrouter:meta-llama/llama-3.3-70b-instruct:free",
+        ])
+
+    # Legacy single-cloud env var (kept for backward compatibility)
     cloud_provider = os.getenv("CLOUD_LLM_PROVIDER", "")
     cloud_key = os.getenv("CLOUD_LLM_API_KEY", "")
     cloud_model = os.getenv("CLOUD_LLM_MODEL", "gpt-4o-mini")
     if cloud_key:
         label = f"cloud:{cloud_provider or 'openai'}:{cloud_model}"
-        models.append(label)
+        if label not in models:
+            models.append(label)
+
     return {"models": models, "default": config.OLLAMA_MODEL}
 
 @app.get("/api/engines")
