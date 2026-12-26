@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI Physics Tutor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css" />
+<!-- MathJax for equation rendering -->
+<script>
+  window.MathJax = {
+    tex: { inlineMath: [['$','$'], ['\\(','\\)']], displayMath: [['$$','$$'], ['\\[','\\]']] },
+    options: { skipHtmlTags: ['script','noscript','style','textarea','pre','code'] }
+  };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" async></script>
+</head>
+<body>
+<div class="app">
+  <!-- ============ LEFT: Avatar ============ -->
+  <section class="avatar-pane">
+    <div class="avatar-wrap">
+      <div id="avatar-badge" class="badge">
+        <div class="bars"><span></span><span></span><span></span><span></span></div>
+        <span id="badge-text">Idle</span>
+      </div>
+      <video id="avatar-video" class="avatar-video" autoplay loop muted playsinline></video>
+      <img id="avatar-image" class="avatar-image" src="/app/assets/teacher_avatar_v2.jpg" alt="Tutor" />
+      <div id="caption" class="caption">
+        <div id="caption-text" class="caption-text"></div>
+        <div class="caption-disclaimer">AI-generated tutor. Answers can contain mistakes.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RIGHT: Conversation ============ -->
+  <section class="chat-pane">
+    <!-- Header -->
+    <header class="chat-header">
+      <div class="brand">AI Physics Tutor</div>
+      <div class="header-actions">
+        <button id="btn-new" class="btn-outline">New conversation</button>
+        <button id="btn-settings" class="btn-icon" title="Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Conversation content -->
+    <main class="chat-body" id="chat-body">
+      <div id="empty-state" class="empty-state">
+        <h1 class="prompt-q">Ask me anything about physics.</h1>
+        <p class="prompt-sub">I'm grounded in OpenStax University Physics (Vol. 1-3).</p>
+      </div>
+
+      <!-- Live conversation Q/A gets injected here -->
+      <div id="thread"></div>
+    </main>
+
+    <!-- Suggested chips -->
+    <div class="suggestions" id="suggestions">
+      <button class="chip" data-q="What is Newton's second law?">Newton's second law</button>
+      <button class="chip" data-q="Why do astronauts feel weightless in orbit?">Why astronauts float</button>
+      <button class="chip" data-q="Explain the photoelectric effect.">The photoelectric effect</button>
+    </div>
+
+    <!-- Input -->
+    <form class="input-bar" id="input-form">
+      <input id="input-text" type="text" placeholder="Type a question" autocomplete="off" />
+      <button type="button" id="btn-speak" class="btn-speak" title="Hold to speak">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/>
+          <line x1="8" y1="23" x2="16" y2="23"/>
+        </svg>
+        <span>Speak</span>
+      </button>
+    </form>
+  </section>
+</div>
+
+<!-- ============ Settings modal ============ -->
+<div id="settings" class="modal hidden">
+  <div class="modal-backdrop" data-close="1"></div>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div class="modal-title">Settings</div>
+      <button class="btn-icon" data-close="1">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span class="field-label">Language model</span>
+        <select id="sel-model"></select>
+      </label>
+      <label class="field">
+        <span class="field-label">Avatar engine</span>
+        <select id="sel-engine"></select>
+      </label>
+      <label class="field">
+        <span class="field-label">Voice (TTS)</span>
+        <select id="sel-tts"></select>
+      </label>
+      <label class="field toggle">
+        <span class="field-label">Avatar video</span>
+        <label class="switch"><input type="checkbox" id="chk-avatar" checked><span class="slider"></span></label>
+      </label>
+      <label class="field toggle">
+        <span class="field-label">Dark mode</span>
+        <label class="switch"><input type="checkbox" id="chk-dark"><span class="slider"></span></label>
+      </label>
+
+      <div class="metrics" id="metrics">
+        <div class="metric"><span class="metric-k">response</span><span id="m-media" class="metric-v">—</span></div>
+        <div class="metric"><span class="metric-k">LLM</span><span id="m-llm" class="metric-v">—</span></div>
+        <div class="metric"><span class="metric-k">avatar RTF</span><span id="m-rtf" class="metric-v">—</span></div>
+        <div class="metric"><span class="metric-k">exchanges</span><span id="m-ex" class="metric-v">0</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Status pill -->
+<div id="status" class="status">Connecting…</div>
+
+<script src="main.js"></script>
+</body>
+</html>

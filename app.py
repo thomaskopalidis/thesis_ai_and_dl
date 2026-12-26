@@ -346,6 +346,19 @@ frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
 if os.path.exists(frontend_dir):
     app.mount("/app", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 
+# D-021: new split-screen UI at /v2 (shares the same /ws/chat backend)
+frontend_v2_dir = os.path.join(frontend_dir, "v2")
+if os.path.exists(frontend_v2_dir):
+    app.mount("/v2", StaticFiles(directory=frontend_v2_dir, html=True), name="frontend_v2")
+
+
+@app.get("/")
+async def root_redirect():
+    """Default landing is the new v2 UI."""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/v2/")
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=False)
